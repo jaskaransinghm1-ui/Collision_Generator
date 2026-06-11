@@ -17,9 +17,24 @@ class CGP_PT_main_panel(bpy.types.Panel):
         layout = self.layout
         props = context.scene.cgp
 
+        # Target governs EVERYTHING below: generate,
+        # regenerate, and the manage actions.
+        target_col = layout.column(align=True)
+        target_col.label(text="Target")
+        target_col.prop(props, "manage_target", expand=True)
+
+        layout.separator()
+
         col = layout.column()
 
-        col.prop(props, "collision_type")
+        row = col.row(align=True)
+        row.prop(props, "collision_type", text="")
+        row.operator(
+            "cgp.suggest_type",
+            text="",
+            icon='SHADERFX'
+        )
+
         col.prop(props, "offset")
 
         if props.collision_type == 'CONVEX':
@@ -36,7 +51,13 @@ class CGP_PT_main_panel(bpy.types.Panel):
             icon='MESH_CUBE'
         )
 
-        # Stats for the active source object.
+        col.operator(
+            "cgp.regenerate_collision",
+            icon='FILE_REFRESH'
+        )
+
+        # Stats for the active source object. Decimate
+        # modifiers are approximated by their ratio.
         active = context.active_object
 
         if (
@@ -49,26 +70,33 @@ class CGP_PT_main_panel(bpy.types.Panel):
 
             if collisions:
 
-                faces = sum(
-                    len(obj.data.polygons)
-                    for obj in collisions
-                )
+                faces = 0
+                approximate = False
+
+                for obj in collisions:
+
+                    count = len(obj.data.polygons)
+
+                    for modifier in obj.modifiers:
+                        if modifier.type == 'DECIMATE':
+                            count = int(
+                                count * modifier.ratio
+                            )
+                            approximate = True
+
+                    faces += count
+
+                prefix = "~" if approximate else ""
 
                 col.label(
                     text=(
                         f"{len(collisions)} hulls · "
-                        f"{faces} faces"
+                        f"{prefix}{faces} faces"
                     ),
                     icon='INFO'
                 )
 
         layout.separator()
-
-        # Target picker -- stacked vertical buttons so each
-        # scope is one click without a dropdown.
-        target_col = layout.column(align=True)
-        target_col.label(text="Target")
-        target_col.prop(props, "manage_target", expand=True)
 
         manage = layout.column(align=True)
 
@@ -90,6 +118,20 @@ class CGP_PT_main_panel(bpy.types.Panel):
             "cgp.delete_collisions",
             text="Delete Collisions",
             icon='TRASH'
+        )
+
+        row = manage.row(align=True)
+
+        row.operator(
+            "cgp.apply_scale",
+            text="Apply Scale",
+            icon='OBJECT_ORIGIN'
+        )
+
+        row.operator(
+            "cgp.collision_report",
+            text="Report",
+            icon='INFO'
         )
 
 

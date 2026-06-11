@@ -61,18 +61,20 @@ class CGP_Properties(PropertyGroup):
     manage_target: EnumProperty(
         name="Target",
         description=(
-            "Which collisions the Select / Show-Hide / "
-            "Delete buttons act on"
+            "Which objects the generate, regenerate and "
+            "manage actions act on"
         ),
         items=[
             ('SCENE', "Entire Scene",
-             "Every collision in the scene"),
+             "Every source mesh / collision in the scene"),
             ('COLLECTION', "Active Collection",
-             "Every collision under the active collection"),
+             "Sources / collisions under the active "
+             "collection"),
             ('SELECTED', "Selected Objects",
-             "Collisions of the currently selected sources"),
+             "The selected sources (selected collisions "
+             "resolve to their source)"),
         ],
-        default='SCENE'
+        default='SELECTED'
     )
 
     mesh_decimate_ratio: FloatProperty(

@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Collision Generator Pro",
     "author": "Kryzmara",
-    "version": (0, 4, 2),
+    "version": (0, 5, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar > Collision",
     "description": "Production collision workflow addon",
@@ -11,12 +11,14 @@ bl_info = {
 from . import properties
 from .operators import generate_collision
 from .operators import manage_collisions
+from .operators import suggest_type
 from .panels import main_panel
 
 modules = (
     properties,
     generate_collision,
     manage_collisions,
+    suggest_type,
     main_panel,
 )
 

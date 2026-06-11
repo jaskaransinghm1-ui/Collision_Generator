@@ -16,7 +16,12 @@ A Blender addon for production game-collision workflows — generate Unreal-conv
 - **Collision collections** — collisions are auto-placed in a sibling `<Collection>_Collisions` collection.
 - **Regeneration** — switching types or re-running never accumulates duplicates. Select a source *or* its collision and regenerate from either.
 - **Display** — collisions render as colored wireframes (works best with Viewport Shading → Color = Object).
-- **Management** — Select / Show-Hide / Delete collisions, scoped to the whole scene, the active collection, or selected objects.
+- **Target scope** — every action (generate, regenerate, manage) runs on Selected Objects, the Active Collection, or the Entire Scene. Batch a whole asset pack in one click.
+- **Settings memory + Regenerate** — every collision remembers the settings that made it. Regenerate re-fits each object with its *own* type (convex stays convex, box stays box) while you tweak the offset live.
+- **Smart suggestion** — the wand button analyzes the active object's shape (fill ratio, proportions, concavity) and picks the best-fitting type and hull count.
+- **Collision Report** — scan the scope for missing collisions, naming drift, un-applied scale and heavy collision budgets; one-click Apply Scale fixer.
+- **Oriented box fit** — boxes use a PCA-oriented fit when it's tighter than the axis-aligned one (rotated geometry gets a snug box, not a bloated one).
+- **Management** — Select / Show-Hide / Delete collisions, honoring the target scope.
 
 ## Installation
 
