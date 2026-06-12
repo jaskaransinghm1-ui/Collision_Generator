@@ -224,7 +224,7 @@ class CGP_OT_regenerate_collision(bpy.types.Operator):
         "Regenerate existing collisions using each "
         "object's own stored settings (type, quality, "
         "hulls, decimation) — convex stays convex, box "
-        "stays box. The offset slider applies to all"
+        "stays box. The panel offset applies to all"
     )
     bl_options = {'REGISTER', 'UNDO'}
 
@@ -239,35 +239,21 @@ class CGP_OT_regenerate_collision(bpy.types.Operator):
 
     def invoke(self, context, event):
 
-        props = context.scene.cgp
-
-        # Seed from the first stored offset in scope so a
-        # plain Regenerate reproduces what's there.
-        self.offset = props.offset
-
-        sources, _unresolved = scoped_sources(
-            context,
-            props.manage_target
-        )
-
-        for obj in sources:
-
-            existing = find_existing_collisions(obj)
-
-            if existing:
-
-                stored = existing[0].get("CGP_OFFSET")
-
-                if stored is not None:
-                    self.offset = float(stored)
-
-                break
+        # The PANEL offset is the source of truth here —
+        # seeding from the stored CGP_OFFSET (v0.5.0)
+        # silently discarded a freshly-changed panel
+        # value, so "change offset + Regenerate" did
+        # nothing visible.
+        self.offset = context.scene.cgp.offset
 
         return self.execute(context)
 
     def execute(self, context):
 
         props = context.scene.cgp
+
+        # Write back so the sidebar tracks redo tweaks.
+        props.offset = self.offset
 
         source_objects, _unresolved = scoped_sources(
             context,
