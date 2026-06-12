@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Collision Generator Pro",
     "author": "Kryzmara",
-    "version": (0, 5, 1),
+    "version": (0, 5, 4),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar > Collision",
     "description": "Production collision workflow addon",

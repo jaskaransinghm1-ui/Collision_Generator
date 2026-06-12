@@ -1,6 +1,7 @@
 import bmesh
 
-from mathutils import Matrix
+from math import radians
+from mathutils import Matrix, Quaternion
 
 from ..utils.naming import get_collision_name
 from ..utils.geometry import (
@@ -13,6 +14,15 @@ from ..utils.geometry import (
 U_SEGMENTS = 16
 V_SEGMENTS = 8
 
+# The capsule is built along Z; this swings it onto the
+# chosen local axis (capsules are end-symmetric, so the
+# sign of the mapping doesn't matter).
+AXIS_SWING = {
+    0: Quaternion((0.0, 1.0, 0.0), radians(90.0)),
+    1: Quaternion((1.0, 0.0, 0.0), radians(-90.0)),
+    2: Quaternion(),
+}
+
 
 def generate_capsule_collision(
         obj,
@@ -24,13 +34,21 @@ def generate_capsule_collision(
 
     dimensions = obj.dimensions
 
-    base_radius = min(dimensions.x, dimensions.y) / 2
+    # The capsule runs along the source's LONGEST extent
+    # (a lying log gets an X-axis capsule); ties prefer Z
+    # — same key as the suggestion in utils/analysis.py.
+    sizes = tuple(dimensions)
+    axis = max(range(3), key=lambda i: (sizes[i], i))
+
+    footprint = [sizes[i] for i in range(3) if i != axis]
+
+    base_radius = min(footprint) / 2
 
     # Distance from capsule center to each hemisphere
     # center, from the UNPADDED radius: inflating a
     # capsule by `offset` grows the radius but keeps the
     # cylinder length, so total height grows by 2*offset.
-    half_cylinder = max(dimensions.z / 2 - base_radius, 0.0)
+    half_cylinder = max(sizes[axis] / 2 - base_radius, 0.0)
 
     radius = max(base_radius + offset, 1e-5)
 
@@ -76,11 +94,12 @@ def generate_capsule_collision(
         bm
     )
 
-    # Capsule axis follows the source's local Z;
-    # scale stays uniform (baked into radius/height).
+    # Capsule axis follows the source's longest local
+    # extent (the swing maps built-Z onto it); scale stays
+    # uniform (baked into radius/height).
     collision_obj.matrix_world = Matrix.LocRotScale(
         obj.matrix_world @ local_bbox_center(obj),
-        obj.matrix_world.to_quaternion(),
+        obj.matrix_world.to_quaternion() @ AXIS_SWING[axis],
         None
     )
 

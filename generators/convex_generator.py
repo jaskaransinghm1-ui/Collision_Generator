@@ -8,6 +8,7 @@ import bmesh
 
 from math import radians
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 from ..utils.naming import get_collision_name
 from ..utils.geometry import (
@@ -78,9 +79,12 @@ def generate_convex_collision(
 
     if max_hulls > 1:
 
-        hulls = _vhacd_decompose(obj, quality, max_hulls)
+        decomposition = _vhacd_decompose(obj, quality, max_hulls)
 
-        if hulls:
+        if decomposition:
+
+            hulls, bvh, snap_distance = decomposition
+
             return [
                 _hull_object(
                     obj,
@@ -88,7 +92,9 @@ def generate_convex_collision(
                     points,
                     faces,
                     index,
-                    offset
+                    offset,
+                    bvh,
+                    snap_distance
                 )
                 for index, (points, faces)
                 in enumerate(hulls, start=1)
@@ -158,17 +164,32 @@ def _single_hull(obj, collision_type, quality, offset):
     )
 
 
-def _hull_object(obj, collision_type, points, faces, index, offset):
+def _hull_object(
+        obj,
+        collision_type,
+        points,
+        faces,
+        index,
+        offset,
+        bvh=None,
+        snap_distance=0.0):
 
-    bm = bmesh.new()
+    bm = None
 
-    bm_verts = [bm.verts.new(point) for point in points]
+    if bvh is not None and snap_distance > 0.0:
+        bm = _refit_hull_bm(points, bvh, snap_distance)
 
-    for face in faces:
-        try:
-            bm.faces.new([bm_verts[i] for i in face])
-        except ValueError:
-            continue  # degenerate/duplicate face in V-HACD output
+    if bm is None:
+
+        bm = bmesh.new()
+
+        bm_verts = [bm.verts.new(point) for point in points]
+
+        for face in faces:
+            try:
+                bm.faces.new([bm_verts[i] for i in face])
+            except ValueError:
+                continue  # degenerate/duplicate face in V-HACD output
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
 
@@ -179,6 +200,59 @@ def _hull_object(obj, collision_type, points, faces, index, offset):
         bm,
         obj.matrix_world
     )
+
+
+def _refit_hull_bm(points, bvh, snap_distance):
+    """
+    Tighten a V-HACD hull onto the real surface. V-HACD
+    rebuilds geometry from a voxel grid, so hull faces sit
+    up to a voxel off the mesh (its own shrinkwrap leaves
+    residual error). Snap every hull vertex within
+    snap_distance (~2 voxel edges) to the nearest point on
+    the evaluated source mesh, then re-hull the snapped
+    points -- snapping can dent convexity, and a hull OF
+    the points is convex by construction (never reshape a
+    hull afterwards; the v0.2.0 lesson). Deeper verts
+    (split-plane interiors) stay put so the hulls keep
+    tiling the interior; snapping is deterministic, so
+    boundary verts shared by adjacent hulls move
+    identically. Returns None when the refit collapses
+    (caller falls back to the raw V-HACD faces).
+    """
+
+    bm = bmesh.new()
+
+    for point in points:
+
+        co = Vector(point)
+
+        location, _normal, _index, _distance = bvh.find_nearest(
+            co, snap_distance
+        )
+
+        bm.verts.new(location if location is not None else co)
+
+    hull = bmesh.ops.convex_hull(bm, input=list(bm.verts))
+
+    reduce_to_hull(bm, hull)
+
+    if (
+        len(bm.verts) < 4
+        or abs(bm.calc_volume(signed=True)) <= 1e-12
+    ):
+        bm.free()
+        return None
+
+    # Merge the coplanar facets snapping creates -- tiny
+    # fixed angle, never reshapes the hull.
+    bmesh.ops.dissolve_limit(
+        bm,
+        angle_limit=radians(1.0),
+        verts=bm.verts,
+        edges=bm.edges
+    )
+
+    return bm
 
 
 def _vhacd_executable():
@@ -196,25 +270,45 @@ def _write_input_obj(path, eval_mesh):
 
     eval_mesh.calc_loop_triangles()
 
+    mins = [float('inf')] * 3
+    maxs = [float('-inf')] * 3
+
     with open(path, 'w', encoding='ascii') as fp:
 
         for vertex in eval_mesh.vertices:
+
             co = vertex.co
             fp.write(f"v {co.x:.9f} {co.y:.9f} {co.z:.9f}\n")
+
+            for axis in range(3):
+                if co[axis] < mins[axis]:
+                    mins[axis] = co[axis]
+                if co[axis] > maxs[axis]:
+                    maxs[axis] = co[axis]
 
         for triangle in eval_mesh.loop_triangles:
             a, b, c = triangle.vertices
             fp.write(f"f {a + 1} {b + 1} {c + 1}\n")
 
-    return len(eval_mesh.loop_triangles)
+    bbox_volume = (
+        (maxs[0] - mins[0])
+        * (maxs[1] - mins[1])
+        * (maxs[2] - mins[2])
+        if len(eval_mesh.vertices) else 0.0
+    )
+
+    return len(eval_mesh.loop_triangles), max(bbox_volume, 0.0)
 
 
 def _vhacd_decompose(obj, quality, max_hulls):
     """
     Run the bundled V-HACD v4 executable on the evaluated
-    mesh (local space) and return [(points, faces), ...]
-    per hull, or None on any failure (caller falls back).
-    TestVHACD always writes decomp.obj into its cwd.
+    mesh (local space) and return (hulls, bvh,
+    snap_distance) where hulls = [(points, faces), ...],
+    bvh is a BVHTree of the evaluated source (local space,
+    for the snap-refit) and snap_distance ~ 2 voxel edges
+    of the run's grid. None on any failure (caller falls
+    back). TestVHACD always writes decomp.obj into its cwd.
     """
 
     executable = _vhacd_executable()
@@ -232,7 +326,13 @@ def _vhacd_decompose(obj, quality, max_hulls):
 
         input_path = os.path.join(workdir, "input.obj")
 
-        triangle_count = _write_input_obj(input_path, eval_mesh)
+        triangle_count, bbox_volume = _write_input_obj(
+            input_path, eval_mesh
+        )
+
+        # The BVH copies the geometry, so it stays valid
+        # after to_mesh_clear.
+        bvh = BVHTree.FromObject(eval_obj, depsgraph)
 
         eval_obj.to_mesh_clear()
 
@@ -243,6 +343,17 @@ def _vhacd_decompose(obj, quality, max_hulls):
             quality,
             VHACD_QUALITY_PARAMS['MEDIUM']
         )
+
+        # Voxel edge of this run's grid: V-HACD spreads
+        # `resolution` voxels over the mesh bounds. Hull
+        # verts can sit up to ~a voxel off the surface;
+        # snap anything within 2 edges back onto it.
+        voxel_edge = (
+            (bbox_volume / params['resolution']) ** (1.0 / 3.0)
+            if bbox_volume > 0.0 else 0.0
+        )
+
+        snap_distance = 2.0 * voxel_edge
 
         command = [
             executable,
@@ -275,7 +386,12 @@ def _vhacd_decompose(obj, quality, max_hulls):
             )
             return None
 
-        return _parse_decomp_obj(decomp_path)
+        hulls = _parse_decomp_obj(decomp_path)
+
+        if not hulls:
+            return None
+
+        return hulls, bvh, snap_distance
 
     except (OSError, subprocess.TimeoutExpired, ValueError) as error:
         print(f"CGP: V-HACD run failed: {error}")
